@@ -1,0 +1,60 @@
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+
+
+def parse_json_logs(log_file: Path):
+    """Read newline-delimited JSON security/app events safely."""
+    events = []
+    with log_file.open("r", encoding="utf-8") as f:
+        for line_num, line in enumerate(f, start=1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                events.append(json.loads(line))
+            except json.JSONDecodeError:
+                events.append({
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "event_type": "malformed_log",
+                    "severity": "low",
+                    "raw": line[:200],
+                    "line": line_num,
+                })
+    return events
+
+
+def summarize_events(events):
+    by_type = Counter(e.get("event_type", "unknown") for e in events)
+    by_severity = Counter(e.get("severity", "info").lower() for e in events)
+    high_or_crit = [
+        e for e in events if e.get("severity", "").lower() in ("high", "critical")
+    ]
+    return {
+        "total_events": len(events),
+        "by_type": dict(by_type),
+        "by_severity": dict(by_severity),
+        "high_priority_alerts": high_or_crit,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Capstone Log & Alert Analyzer")
+    parser.add_argument("logfile", type=Path, help="Path to JSONL log file")
+    parser.add_argument("--out", type=Path, default=Path("capstone_summary.json"))
+    args = parser.parse_args()
+
+    if not args.logfile.exists():
+        print(f"Log file not found: {args.logfile}")
+        return
+
+    events = parse_json_logs(args.logfile)
+    summary = summarize_events(events)
+    args.out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print(f"Processed {summary['total_events']} events. Summary saved to {args.out}")
+
+
+if __name__ == "__main__":
+    main()
